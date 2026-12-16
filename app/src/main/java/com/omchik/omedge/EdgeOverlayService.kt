@@ -6,6 +6,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
@@ -51,8 +52,13 @@ class EdgeOverlayService : Service() {
         if (handle != null) return
         val prefs = getSharedPreferences("edge", MODE_PRIVATE)
         val view = View(this)
-        view.background = GradientDrawable().apply { setColor(0xAAB7C5FF.toInt()); cornerRadius = dp(8).toFloat() }
-        val lp = LayoutParams(dp(14), dp(110), LayoutParams.TYPE_APPLICATION_OVERLAY,
+        val r = dp(6).toFloat()
+        val glass = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99FFFFFF.toInt(), 0x33FFFFFF, 0x66FFFFFF)).apply {
+            cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+            setStroke(dp(1), 0x80FFFFFF.toInt())
+        }
+        view.background = InsetDrawable(glass, dp(9), 0, 0, 0)
+        val lp = LayoutParams(dp(14), dp(96), LayoutParams.TYPE_APPLICATION_OVERLAY,
             LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
         lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         lp.y = prefs.getInt("y", 0)
@@ -93,10 +99,13 @@ class EdgeOverlayService : Service() {
         root.setViewTreeLifecycleOwner(owner)
         root.setViewTreeSavedStateRegistryOwner(owner)
         root.addView(ComposeView(this).apply { setContent { EdgePanel(onClose = ::closePanel) } })
-        val width = minOf(dp(320), resources.displayMetrics.widthPixels - dp(32))
-        val lp = LayoutParams(width, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_APPLICATION_OVERLAY,
-            LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT)
-        lp.gravity = Gravity.END
+        val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_APPLICATION_OVERLAY,
+            0, PixelFormat.TRANSLUCENT)
+        // Real frosted blur where the phone allows it; the tint alone otherwise.
+        if (Build.VERSION.SDK_INT >= 31) {
+            lp.flags = LayoutParams.FLAG_BLUR_BEHIND
+            lp.blurBehindRadius = dp(18)
+        }
         lp.softInputMode = LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         wm.addView(root, lp)
         panel = root

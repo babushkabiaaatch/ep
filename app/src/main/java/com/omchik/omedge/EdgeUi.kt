@@ -19,7 +19,14 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.math.MathContext
+import java.time.LocalDate
 import java.time.ZoneId
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -27,21 +34,43 @@ val Accent = Color(0xFFB7C5FF)
 val Tile = Color(0xFF2B303A)
 private var lastPage = "Home"
 
+private val tools = listOf("Calendar" to "📅", "Calculator" to "🧮", "Notes" to "📝", "Clipboard" to "📋", "Clock" to "🕒", "Timer" to "⏳")
+
+private fun Modifier.glass(radius: Dp): Modifier {
+    val shape = RoundedCornerShape(radius)
+    return clip(shape)
+        .background(Brush.verticalGradient(listOf(Color(0xB3394050), Color(0xCC11141B), Color(0xBF1C2130))))
+        .border(1.dp, Brush.verticalGradient(listOf(Color(0x99FFFFFF), Color(0x14FFFFFF), Color(0x40FFFFFF))), shape)
+}
+
+private fun Modifier.tap(onTap: () -> Unit) = composed {
+    clickable(remember { MutableInteractionSource() }, null, onClick = onTap)
+}
+
 @Composable
 fun EdgePanel(onClose: () -> Unit) {
     var page by remember { mutableStateOf(lastPage) }
     fun go(p: String) { page = p; lastPage = p }
     val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+    val width = when (page) { "Home" -> 68.dp; "Calculator" -> 164.dp; "Calendar" -> 184.dp; else -> 224.dp }
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent)) {
-        AnimatedVisibility(shown, enter = slideInHorizontally { it }) {
-            Surface(Modifier.fillMaxSize(), color = Color(0xF5171A20), shape = RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp)) {
-                Column(Modifier.systemBarsPadding().padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (page != "Home") TextButton({ go("Home") }) { Text("‹", fontSize = 26.sp) }
-                        Text(if (page == "Home") "OM EDGE" else page, Modifier.weight(1f), fontSize = 20.sp)
-                        TextButton(onClose) { Text("×", fontSize = 26.sp) }
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+            Box(Modifier.fillMaxSize().background(Color(0x59000000)).tap(onClose).systemBarsPadding()) {
+                if (page != "Home") Column(Modifier.align(Alignment.CenterStart).padding(start = 20.dp).widthIn(max = 110.dp)) {
+                    if (page == "Calendar") {
+                        Text(selectedDay.format(DateTimeFormatter.ofPattern("d MMM, EEE")), fontSize = 13.sp)
+                        Button({ selectedDay = LocalDate.now() }) { Text("Today") }
                     }
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                }
+                AnimatedVisibility(shown, Modifier.align(Alignment.CenterEnd), enter = slideInHorizontally { it }) {
+                    Column(
+                        Modifier.padding(end = 3.dp).width(width).animateContentSize()
+                            .then(if (page == "Home") Modifier.heightIn(max = 520.dp) else Modifier.fillMaxHeight(.94f))
+                            .glass(28.dp).tap {}.padding(8.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        if (page != "Home") Text("‹", Modifier.align(Alignment.Start).tap { go("Home") }.padding(horizontal = 10.dp), fontSize = 24.sp)
                         when (page) {
                             "Calendar" -> CalendarPage()
                             "Calculator" -> CalculatorPage()
@@ -49,12 +78,8 @@ fun EdgePanel(onClose: () -> Unit) {
                             "Clipboard" -> ClipboardPage()
                             "Clock" -> ClockPage()
                             "Timer" -> TimerPage()
-                            else -> listOf("Calendar" to "📅", "Calculator" to "🧮", "Notes" to "📝", "Clipboard" to "📋", "Clock" to "🕒", "Timer" to "⏳")
-                                .chunked(2).forEach { row ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        row.forEach { (name, icon) -> Key("$icon\n$name", Modifier.weight(1f).height(96.dp)) { go(name) } }
-                                    }
-                                }
+                            "Add apps" -> PickerPage()
+                            else -> Rail(::go, onClose)
                         }
                     }
                 }
@@ -65,73 +90,133 @@ fun EdgePanel(onClose: () -> Unit) {
 
 @Composable
 fun Key(label: String, modifier: Modifier, hot: Boolean = false, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(18.dp)).background(if (hot) Accent else Tile).clickable(onClick = onClick), Alignment.Center) {
-        Text(label, color = if (hot) Color(0xFF171A20) else Color.White, fontSize = 17.sp, textAlign = TextAlign.Center)
+    Box(modifier.clip(CircleShape).background(if (hot) Color(0xE63D6BFF) else Color(0x26FFFFFF))
+        .border(1.dp, Color(0x2EFFFFFF), CircleShape).clickable(onClick = onClick), Alignment.Center) {
+        Text(label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center, maxLines = 2)
+    }
+}
+
+private fun chosen(c: Context): Set<String> =
+    prefs(c).getStringSet("apps", setOf("com.google.android.gm", "com.whatsapp"))!!.toSet()
+
+@Composable
+private fun AppIcon(c: Context, pkg: String) {
+    val icon = remember(pkg) { runCatching { c.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull() }
+    if (icon != null) Image(icon, pkg, Modifier.size(40.dp))
+}
+
+@Composable
+private fun Rail(go: (String) -> Unit, onClose: () -> Unit) {
+    val c = LocalContext.current
+    chosen(c).sorted().forEach { pkg ->
+        val launch = remember(pkg) { c.packageManager.getLaunchIntentForPackage(pkg) }
+        if (launch != null) Box(Modifier.tap {
+            c.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onClose()
+        }) { AppIcon(c, pkg) }
+    }
+    Box(Modifier.width(32.dp).height(1.dp).background(Color(0x40FFFFFF)))
+    tools.forEach { (name, icon) -> Key(icon, Modifier.size(44.dp)) { go(name) } }
+    Key("+", Modifier.size(44.dp), true) { go("Add apps") }
+}
+
+@Composable
+private fun PickerPage() {
+    val c = LocalContext.current
+    var picked by remember { mutableStateOf(chosen(c)) }
+    val apps = remember {
+        val pm = c.packageManager
+        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .distinctBy { it.first }.sortedBy { it.second.lowercase() }
+    }
+    apps.forEach { (pkg, name) ->
+        Row(Modifier.fillMaxWidth().clickable {
+            picked = if (pkg in picked) picked - pkg else picked + pkg
+            prefs(c).edit().putStringSet("apps", picked).apply()
+        }.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppIcon(c, pkg)
+            Text(name, Modifier.weight(1f).padding(horizontal = 8.dp), fontSize = 13.sp, maxLines = 1)
+            Text(if (pkg in picked) "✓" else "", color = Accent)
+        }
     }
 }
 
 private var expr = mutableStateOf("")
-private var history = mutableStateOf(listOf<String>())
 
 @Composable
 private fun CalculatorPage() {
     var e by expr
-    Text(e.ifEmpty { "0" }, Modifier.fillMaxWidth(), fontSize = 32.sp, textAlign = TextAlign.End)
-    Text(evaluate(e)?.let { "= $it" } ?: " ", Modifier.fillMaxWidth(), color = Color.Gray, textAlign = TextAlign.End)
-    listOf("C ⌫ % ÷", "7 8 9 ×", "4 5 6 −", "1 2 3 +", "± 0 . =").forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            row.split(" ").forEach { k ->
-                Key(k, Modifier.weight(1f).height(52.dp), k in "÷×−+=") {
-                    val last = e.takeLastWhile { it.isDigit() || it == '.' }
-                    when (k) {
-                        "C" -> e = ""
-                        "⌫" -> e = e.dropLast(1)
-                        "=" -> evaluate(e)?.let { history.value = (listOf("$e = $it") + history.value).take(5); e = it }
-                        "." -> if ('.' !in last) e += if (last.isEmpty()) "0." else "."
-                        "±" -> if (last.isNotEmpty()) {
-                            val head = e.dropLast(last.length)
-                            e = if (head.endsWith("(−")) head.dropLast(2) + last else if (head == "−") last else "$head(−$last"
-                        }
-                        "%" -> if (e.lastOrNull()?.isDigit() == true) e += k
-                        "÷", "×", "−", "+" -> if (e.isNotEmpty()) e = e.trimEnd('÷', '×', '−', '+', '.') + k
-                        else -> if (!e.endsWith("%")) e += k
-                    }
-                }
+    Column(Modifier.fillMaxWidth().height(96.dp), Arrangement.Bottom, Alignment.End) {
+        Text(e.ifEmpty { "0" }, fontSize = 24.sp, textAlign = TextAlign.End, maxLines = 2)
+        Text(evaluate(e)?.let { "= $it" } ?: " ", color = Color.Gray, fontSize = 13.sp)
+    }
+    fun press(k: String) {
+        val last = e.takeLastWhile { it.isDigit() || it == '.' }
+        val closable = e.lastOrNull()?.let { it.isDigit() || it == ')' || it == '%' } == true
+        when (k) {
+            "C" -> e = ""
+            "⌫" -> e = e.dropLast(1)
+            "=" -> evaluate(e)?.let { e = it }
+            "." -> if ('.' !in last) e += if (last.isEmpty()) "0." else "."
+            "±" -> e = when {
+                e.endsWith(")") && e.substringAfterLast("(−", "x").dropLast(1).toBigDecimalOrNull() != null ->
+                    e.substringBeforeLast("(−") + e.substringAfterLast("(−").dropLast(1)
+                last.isNotEmpty() -> e.dropLast(last.length) + "(−$last)"
+                else -> e
             }
+            "( )" -> e += if (closable && e.count { it == '(' } > e.count { it == ')' }) ")" else if (closable) "×(" else "("
+            "%" -> if (e.lastOrNull()?.let { it.isDigit() || it == ')' } == true) e += k
+            "+", "−", "×", "÷" -> if (e.isNotEmpty() && !e.endsWith("(")) e = e.trimEnd('+', '−', '×', '÷', '.') + k
+            else -> e += if (e.endsWith(")") || e.endsWith("%")) "×$k" else k
         }
     }
-    history.value.forEach { Text(it, color = Color.Gray, fontSize = 12.sp) }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Key("C", Modifier.weight(1f).height(36.dp)) { press("C") }
+        Key("⌫", Modifier.weight(1f).height(36.dp)) { press("⌫") }
+    }
+    listOf("7,8,9", "4,5,6", "1,2,3", "±,0,.", "+,−,×", "( ),%,÷").forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.split(",").forEach { k -> Key(k, Modifier.weight(1f).aspectRatio(1f)) { press(k) } }
+        }
+    }
+    Key("=", Modifier.fillMaxWidth().height(40.dp), true) { press("=") }
 }
 
-/** Precedence-aware, exact decimals. 100+10% = 110. Returns null if incomplete or invalid. */
+/** Precedence, brackets, exact decimals. 100+10% = 110. Open brackets close themselves. */
 fun evaluate(input: String): String? = runCatching {
-    val t = Regex("\\d+\\.?\\d*(E\\+?-?\\d+)?|\\S").findAll(input.replace("(−", "~")).map { it.value }.toList()
+    val t = Regex("\\d+\\.?\\d*|\\S").findAll(input).map { it.value }.toList()
     var i = 0
-    var total = BigDecimal.ZERO
-    var sign = "+"
-    while (true) {
+    fun next() = t.getOrNull(i)
+    fun sum(): BigDecimal {
         fun factor(): Pair<BigDecimal, Boolean> {
-            val neg = t[i] == "~" || t[i] == "−" || t[i] == "-"
-            if (neg) i++
-            var v = BigDecimal(t[i++])
-            val pct = t.getOrNull(i) == "%"
+            if (next() == "−" || next() == "-") { i++; val f = factor(); return f.first.negate() to f.second }
+            var v = if (next() == "(") { i++; sum().also { if (next() == ")") i++ } } else BigDecimal(t[i++])
+            val pct = next() == "%"
             if (pct) { i++; v = v.movePointLeft(2) }
-            return (if (neg) v.negate() else v) to pct
+            return v to pct
         }
-        var (term, pct) = factor()
-        while (t.getOrNull(i) == "×" || t.getOrNull(i) == "÷") {
+        fun term(): Pair<BigDecimal, Boolean> {
+            var (v, pct) = factor()
+            while (next() == "×" || next() == "÷") {
+                val op = t[i++]
+                val n = factor().first
+                v = if (op == "×") v.multiply(n, MathContext.DECIMAL64) else v.divide(n, MathContext.DECIMAL64)
+                pct = false
+            }
+            return v to pct
+        }
+        var total = term().first
+        while (next() == "+" || next() == "−") {
             val op = t[i++]
-            val n = factor().first
-            term = if (op == "×") term.multiply(n, MathContext.DECIMAL64) else term.divide(n, MathContext.DECIMAL64)
-            pct = false
+            var (v, pct) = term()
+            if (pct) v = total.multiply(v, MathContext.DECIMAL64)
+            total = if (op == "+") total.add(v, MathContext.DECIMAL64) else total.subtract(v, MathContext.DECIMAL64)
         }
-        if (pct && i > 2) term = total.multiply(term, MathContext.DECIMAL64)
-        total = if (sign == "+") total.add(term, MathContext.DECIMAL64) else total.subtract(term, MathContext.DECIMAL64)
-        if (i >= t.size) break
-        sign = t[i++]
-        require(sign == "+" || sign == "−")
+        return total
     }
-    total.stripTrailingZeros().toPlainString().replace("-", "−")
+    val result = sum()
+    require(i == t.size)
+    result.stripTrailingZeros().toPlainString().replace("-", "−")
 }.getOrNull()
 
 private fun prefs(c: Context) = c.getSharedPreferences("edge", Context.MODE_PRIVATE)
@@ -174,7 +259,7 @@ private fun ClockPage() {
         val now = remember(tick) { ZonedDateTime.now(ZoneId.of(zone)) }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(city)
-            Text(now.format(DateTimeFormatter.ofPattern("EEE HH:mm:ss")), fontSize = 20.sp, color = Accent)
+            Text(now.format(DateTimeFormatter.ofPattern("HH:mm")), fontSize = 18.sp, color = Accent)
         }
     }
 }
@@ -212,7 +297,7 @@ private fun TimerPage() {
     LaunchedEffect(Unit) { while (true) { now = SystemClock.elapsedRealtime(); delay(250) } }
     val left = ((CountDown.endsAt - now + 999) / 1000).coerceAtLeast(0)
     Text("%02d:%02d".format(left / 60, left % 60), Modifier.fillMaxWidth(), fontSize = 56.sp, textAlign = TextAlign.Center)
-    listOf(1, 3, 5, 10, 25, 50).chunked(3).forEach { row ->
+    listOf(1, 3, 5, 10, 25, 50).chunked(2).forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             row.forEach { m -> Key("$m min", Modifier.weight(1f).height(52.dp)) { CountDown.start(c, m) } }
         }

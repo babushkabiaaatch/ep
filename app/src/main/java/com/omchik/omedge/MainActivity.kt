@@ -21,7 +21,6 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(primary = Accent)) {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.padding(24.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                        Text("OM EDGE", style = MaterialTheme.typography.headlineLarge)
                         Button({ startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }) { Text("1. Allow display over apps") }
                         Button({
                             val wanted = mutableListOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)

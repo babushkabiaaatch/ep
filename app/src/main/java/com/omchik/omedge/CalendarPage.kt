@@ -4,7 +4,12 @@ import android.Manifest
 import android.content.*
 import android.content.pm.PackageManager
 import android.provider.CalendarContract.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -57,47 +62,57 @@ private fun add(c: Context, title: String, day: LocalDate, time: String): Boolea
     }) != null
 }.getOrDefault(false)
 
+var selectedDay by mutableStateOf(LocalDate.now())
+
 @Composable
 fun CalendarPage() {
     val c = LocalContext.current
-    var selected by remember { mutableStateOf(LocalDate.now()) }
     var version by remember { mutableStateOf(0) }
-    val month = YearMonth.from(selected)
-    val events = remember(month, version) { load(c, month) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton({ selected = selected.minusMonths(1) }) { Text("‹", fontSize = 22.sp) }
-        TextButton({ selected = LocalDate.now() }, Modifier.weight(1f)) { Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))) }
-        TextButton({ selected = selected.plusMonths(1) }) { Text("›", fontSize = 22.sp) }
+    val current = YearMonth.from(selectedDay)
+    listOf(-1L, 0L, 1L).forEach { shift -> Month(c, current.plusMonths(shift), version, shift == 0L) }
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+        Text("‹", Modifier.clickable { selectedDay = selectedDay.minusMonths(1) }.padding(horizontal = 16.dp), fontSize = 22.sp)
+        Text("›", Modifier.clickable { selectedDay = selectedDay.plusMonths(1) }.padding(horizontal = 16.dp), fontSize = 22.sp)
     }
-    Row { "MTWTFSS".forEach { Text("$it", Modifier.weight(1f), color = Color.Gray, textAlign = TextAlign.Center) } }
-    val cells = List(month.atDay(1).dayOfWeek.value - 1) { 0 } + (1..month.lengthOfMonth())
-    cells.chunked(7).forEach { week ->
-        Row {
-            (week + List(7 - week.size) { 0 }).forEach { d ->
-                if (d == 0) Spacer(Modifier.weight(1f)) else {
-                    val date = month.atDay(d)
-                    val dot = if (events.any { it.day == date }) "\n•" else ""
-                    Key("$d$dot", Modifier.weight(1f).padding(1.dp).height(44.dp), date == selected) { selected = date }
+    if (c.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+        Text("Allow Calendar in the OM Edge app to see events.", color = Color.Gray, fontSize = 11.sp)
+        return
+    }
+    val today = remember(selectedDay, version) { load(c, current).filter { it.day == selectedDay } }
+    if (today.isEmpty()) Text("No events", color = Color.Gray, fontSize = 12.sp)
+    today.forEach { Text("${it.time}  ${it.title}", color = Accent, fontSize = 12.sp) }
+    var title by remember { mutableStateOf("") }
+    var time by remember { mutableStateOf("") }
+    var failed by remember { mutableStateOf(false) }
+    OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), placeholder = { Text("Event") }, singleLine = true)
+    OutlinedTextField(time, { time = it }, Modifier.fillMaxWidth(), placeholder = { Text("14:30") }, singleLine = true)
+    Button({
+        failed = !add(c, title.trim(), selectedDay, time)
+        if (!failed) { title = ""; time = ""; version++ }
+    }, enabled = title.isNotBlank()) { Text("Add") }
+    if (failed) Text("Couldn't save. Check the time.", color = Color.Red, fontSize = 11.sp)
+}
+
+@Composable
+private fun Month(c: Context, month: YearMonth, version: Int, main: Boolean) {
+    val events = remember(month, version) { load(c, month) }
+    Column {
+        Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")), fontSize = 13.sp, color = if (main) Color.White else Color.Gray)
+        Row { "MTWTFSS".forEachIndexed { i, d -> Text("$d", Modifier.weight(1f), if (i == 6) Color(0xFFFF7B72) else Color.Gray, 9.sp, textAlign = TextAlign.Center) } }
+        val cells = List(month.atDay(1).dayOfWeek.value - 1) { 0 } + (1..month.lengthOfMonth())
+        cells.chunked(7).forEach { week ->
+            Row {
+                (week + List(7 - week.size) { 0 }).forEachIndexed { i, d ->
+                    if (d == 0) Spacer(Modifier.weight(1f).height(22.dp)) else {
+                        val date = month.atDay(d)
+                        val fill = when { date == selectedDay -> Accent; date == LocalDate.now() -> Color(0x55FFFFFF); else -> Color.Transparent }
+                        Box(Modifier.weight(1f).height(22.dp).clip(CircleShape).background(fill).clickable { selectedDay = date }, Alignment.Center) {
+                            Text("$d", fontSize = 10.sp, textDecoration = if (events.any { it.day == date }) TextDecoration.Underline else null,
+                                color = if (date == selectedDay) Color.Black else if (i == 6) Color(0xFFFF7B72) else Color.White)
+                        }
+                    }
                 }
             }
         }
     }
-    Text(selected.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")))
-    if (c.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
-        Text("Open the OM Edge app once and allow Calendar access to see and add events.", color = Color.Gray)
-        return
-    }
-    val today = events.filter { it.day == selected }
-    if (today.isEmpty()) Text("No events", color = Color.Gray)
-    today.forEach { Text("${it.time}  ${it.title}", color = Accent) }
-    var title by remember { mutableStateOf("") }
-    var time by remember { mutableStateOf("") }
-    var failed by remember { mutableStateOf(false) }
-    OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("New event") }, singleLine = true)
-    OutlinedTextField(time, { time = it }, Modifier.fillMaxWidth(), label = { Text("Time, e.g. 14:30 (blank = all day)") }, singleLine = true)
-    Button({
-        failed = !add(c, title.trim(), selected, time)
-        if (!failed) { title = ""; time = ""; version++ }
-    }, enabled = title.isNotBlank()) { Text("Add") }
-    if (failed) Text("Couldn't save. Check the time format and that a calendar account exists.", color = Color.Red)
 }
