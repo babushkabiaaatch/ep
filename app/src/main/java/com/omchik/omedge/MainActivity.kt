@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,8 @@ class MainActivity : ComponentActivity() {
                             if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
                             requestPermissions(wanted.toTypedArray(), 1)
                         }) { Text("2. Allow calendar and notifications") }
+                        SizeSlider("Handle thickness", "hw", 6, 3f..24f)
+                        SizeSlider("Handle length", "hh", 110, 60f..200f)
                         Button({
                             if (Settings.canDrawOverlays(this@MainActivity))
                                 startForegroundService(Intent(this@MainActivity, EdgeOverlayService::class.java))
@@ -35,5 +38,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun SizeSlider(label: String, key: String, default: Int, range: ClosedFloatingPointRange<Float>) {
+        val prefs = getSharedPreferences("edge", MODE_PRIVATE)
+        var value by remember { mutableStateOf(prefs.getInt(key, default).toFloat()) }
+        Text("$label: ${value.toInt()}")
+        Slider(value, { value = it }, valueRange = range, onValueChangeFinished = {
+            prefs.edit().putInt(key, value.toInt()).apply()
+            if (Settings.canDrawOverlays(this))
+                startForegroundService(Intent(this, EdgeOverlayService::class.java).setAction("refresh"))
+        })
     }
 }

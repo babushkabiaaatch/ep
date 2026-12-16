@@ -34,7 +34,7 @@ val Accent = Color(0xFFB7C5FF)
 val Tile = Color(0xFF2B303A)
 private var lastPage = "Home"
 
-private val tools = listOf("Calendar" to "📅", "Calculator" to "🧮", "Notes" to "📝", "Clipboard" to "📋", "Clock" to "🕒", "Timer" to "⏳")
+private val tools = listOf("Calendar" to "📅", "Calculator" to "🧮")
 
 private fun Modifier.glass(radius: Dp): Modifier {
     val shape = RoundedCornerShape(radius)
@@ -74,10 +74,6 @@ fun EdgePanel(onClose: () -> Unit) {
                         when (page) {
                             "Calendar" -> CalendarPage()
                             "Calculator" -> CalculatorPage()
-                            "Notes" -> NotesPage()
-                            "Clipboard" -> ClipboardPage()
-                            "Clock" -> ClockPage()
-                            "Timer" -> TimerPage()
                             "Add apps" -> PickerPage()
                             else -> Rail(::go, onClose)
                         }
@@ -276,86 +272,3 @@ fun evaluate(input: String, deg: Boolean = true): String? = runCatching {
 
 private fun prefs(c: Context) = c.getSharedPreferences("edge", Context.MODE_PRIVATE)
 
-@Composable
-private fun NotesPage() {
-    val c = LocalContext.current
-    var text by remember { mutableStateOf(prefs(c).getString("note", "")!!) }
-    OutlinedTextField(text, { text = it; prefs(c).edit().putString("note", it).apply() },
-        Modifier.fillMaxWidth().heightIn(min = 260.dp), label = { Text("Autosaves as you type") })
-}
-
-@Composable
-private fun ClipboardPage() {
-    val c = LocalContext.current
-    val cm = c.getSystemService(ClipboardManager::class.java)
-    var current by remember { mutableStateOf("") }
-    var pins by remember { mutableStateOf(prefs(c).getStringSet("pins", emptySet())!!.toList()) }
-    // Android only lets the focused window read the clipboard, so wait for focus.
-    LaunchedEffect(Unit) { delay(250); current = cm.primaryClip?.getItemAt(0)?.coerceToText(c)?.toString().orEmpty() }
-    fun save(list: List<String>) { pins = list; prefs(c).edit().putStringSet("pins", list.toSet()).apply() }
-    fun copy(s: String) { cm.setPrimaryClip(ClipData.newPlainText("OM Edge", s)); current = s }
-    Text("Current (tap Pin to keep)", color = Color.Gray)
-    Text(current.ifEmpty { "Nothing copied" }, maxLines = 4)
-    Button({ if (current.isNotEmpty()) save((pins + current).distinct()) }) { Text("Pin") }
-    pins.forEach { p ->
-        Row {
-            Key(p.take(60), Modifier.weight(1f).height(56.dp)) { copy(p) }
-            TextButton({ save(pins - p) }) { Text("×") }
-        }
-    }
-}
-
-@Composable
-private fun ClockPage() {
-    var tick by remember { mutableStateOf(0L) }
-    LaunchedEffect(Unit) { while (true) { tick = System.currentTimeMillis(); delay(1000) } }
-    listOf("India" to "Asia/Kolkata", "London" to "Europe/London", "Zurich" to "Europe/Zurich",
-        "Singapore" to "Asia/Singapore", "New York" to "America/New_York").forEach { (city, zone) ->
-        val now = remember(tick) { ZonedDateTime.now(ZoneId.of(zone)) }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text(city)
-            Text(now.format(DateTimeFormatter.ofPattern("HH:mm")), fontSize = 18.sp, color = Accent)
-        }
-    }
-}
-
-/** Lives outside the UI so the countdown survives closing the panel. */
-private object CountDown {
-    var endsAt by mutableStateOf(0L)
-    private val handler = Handler(Looper.getMainLooper())
-    private var lock: PowerManager.WakeLock? = null
-    private var ring: Runnable? = null
-    fun cancel() {
-        ring?.let { handler.removeCallbacks(it) }
-        lock?.let { if (it.isHeld) it.release() }
-        endsAt = 0
-    }
-    fun start(c: Context, minutes: Int) {
-        cancel()
-        val app = c.applicationContext
-        val ms = minutes * 60_000L
-        lock = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "omedge:timer")
-            .apply { acquire(ms + 10_000) }
-        endsAt = SystemClock.elapsedRealtime() + ms
-        ring = Runnable {
-            val tone = RingtoneManager.getRingtone(app, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
-            tone?.play()
-            cancel()
-        }.also { handler.postDelayed(it, ms) }
-    }
-}
-
-@Composable
-private fun TimerPage() {
-    val c = LocalContext.current
-    var now by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(Unit) { while (true) { now = SystemClock.elapsedRealtime(); delay(250) } }
-    val left = ((CountDown.endsAt - now + 999) / 1000).coerceAtLeast(0)
-    Text("%02d:%02d".format(left / 60, left % 60), Modifier.fillMaxWidth(), fontSize = 56.sp, textAlign = TextAlign.Center)
-    listOf(1, 3, 5, 10, 25, 50).chunked(2).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            row.forEach { m -> Key("$m min", Modifier.weight(1f).height(52.dp)) { CountDown.start(c, m) } }
-        }
-    }
-    OutlinedButton({ CountDown.cancel() }, Modifier.fillMaxWidth()) { Text("Cancel") }
-}

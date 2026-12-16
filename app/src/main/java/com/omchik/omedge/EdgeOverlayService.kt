@@ -47,6 +47,10 @@ class EdgeOverlayService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, note)
         if (intent?.action == "stop" || !Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "refresh") {
+            handle?.let { runCatching { wm.removeView(it) } }
+            handle = null
+        }
         showHandle()
         if (panel == null) handle?.visibility = handleVisibility()
         if (intent?.action == "open") showPanel()
@@ -68,8 +72,9 @@ class EdgeOverlayService : Service() {
             cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
             setStroke(dp(1), 0x40FFFFFF)
         }
-        view.background = InsetDrawable(glass, dp(9), 0, 0, 0)
-        val lp = LayoutParams(dp(14), dp(96), LayoutParams.TYPE_APPLICATION_OVERLAY,
+        val thick = prefs.getInt("hw", 6)
+        view.background = InsetDrawable(glass, dp(14), 0, 0, 0)
+        val lp = LayoutParams(dp(thick + 14), dp(prefs.getInt("hh", 110)), LayoutParams.TYPE_APPLICATION_OVERLAY,
             LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
         lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         lp.y = prefs.getInt("y", 0)
@@ -77,8 +82,13 @@ class EdgeOverlayService : Service() {
         view.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startY = lp.y; moved = false }
-                MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(e.rawY - downY) > dp(10)) {
-                    moved = true; lp.y = startY + (e.rawY - downY).toInt(); wm.updateViewLayout(view, lp)
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    // Inward swipe opens at once; a mostly vertical drag moves the handle.
+                    if (!moved && dx < -dp(12) && -dx > kotlin.math.abs(dy)) showPanel()
+                    else if (panel == null && (moved || kotlin.math.abs(dy) > dp(10))) {
+                        moved = true; lp.y = startY + dy.toInt(); wm.updateViewLayout(view, lp)
+                    }
                 }
                 MotionEvent.ACTION_UP -> if (moved) prefs.edit().putInt("y", lp.y).apply()
                     else if (e.rawX - downX < dp(10)) showPanel()
