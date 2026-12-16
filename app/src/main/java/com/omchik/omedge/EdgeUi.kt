@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.math.MathContext
+import androidx.compose.foundation.ExperimentalFoundationApi
 import java.time.LocalDate
 import java.time.ZoneId
 import androidx.compose.animation.core.animateDpAsState
@@ -100,14 +101,25 @@ private fun AppIcon(c: Context, pkg: String) {
     if (icon != null) Image(icon, pkg, Modifier.size(40.dp))
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Rail(go: (String) -> Unit, onClose: () -> Unit) {
     val c = LocalContext.current
-    chosen(c).sorted().forEach { pkg ->
+    var apps by remember { mutableStateOf(chosen(c)) }
+    var editing by remember { mutableStateOf(false) }
+    apps.sorted().forEach { pkg ->
         val launch = remember(pkg) { c.packageManager.getLaunchIntentForPackage(pkg) }
-        if (launch != null) Box(Modifier.tap {
-            c.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onClose()
-        }) { AppIcon(c, pkg) }
+        if (launch != null) Box(Modifier.size(48.dp), Alignment.Center) {
+            Box(Modifier.combinedClickable(onLongClick = { editing = true }, onClick = {
+                if (editing) editing = false
+                else { c.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onClose() }
+            })) { AppIcon(c, pkg) }
+            if (editing) Box(Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(Color(0xFFE5484D))
+                .clickable {
+                    apps = apps - pkg
+                    prefs(c).edit().putStringSet("apps", apps).apply()
+                }, Alignment.Center) { Text("−", fontSize = 14.sp, lineHeight = 14.sp) }
+        }
     }
     Box(Modifier.width(32.dp).height(1.dp).background(Color(0x40FFFFFF)))
     tools.forEach { (name, icon) -> Key(icon, Modifier.size(44.dp)) { go(name) } }

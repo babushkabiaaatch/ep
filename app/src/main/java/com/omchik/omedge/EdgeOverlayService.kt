@@ -30,6 +30,27 @@ class EdgeOverlayService : Service() {
     private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
     private var handle: View? = null
     private var panel: View? = null
+    private var probe: View? = null
+    private var fullscreen = false
+
+    /** Invisible 1px strip: it is told when the app underneath hides the status bar. */
+    private fun watchFullscreen() {
+        if (probe != null || Build.VERSION.SDK_INT < 30) return
+        val view = View(this)
+        val lp = LayoutParams(1, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_APPLICATION_OVERLAY,
+            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.START
+        lp.alpha = 0f
+        lp.fitInsetsTypes = 0
+        view.setOnApplyWindowInsetsListener { _, insets ->
+            fullscreen = !insets.isVisible(WindowInsets.Type.statusBars())
+            if (panel == null) handle?.visibility = handleVisibility()
+            insets
+        }
+        wm.addView(view, lp)
+        probe = view
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,6 +73,7 @@ class EdgeOverlayService : Service() {
             handle = null
         }
         showHandle()
+        watchFullscreen()
         if (panel == null) handle?.visibility = handleVisibility()
         if (intent?.action == "open") showPanel()
         return START_STICKY
@@ -59,7 +81,7 @@ class EdgeOverlayService : Service() {
 
     private fun prefs() = getSharedPreferences("edge", MODE_PRIVATE)
     private fun hidden() = prefs().getBoolean("hidden", false)
-    private fun handleVisibility() = if (hidden()) View.GONE else View.VISIBLE
+    private fun handleVisibility() = if (hidden() || fullscreen) View.GONE else View.VISIBLE
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -143,6 +165,8 @@ class EdgeOverlayService : Service() {
         closePanel()
         handle?.let { runCatching { wm.removeView(it) } }
         handle = null
+        probe?.let { runCatching { wm.removeView(it) } }
+        probe = null
         super.onDestroy()
     }
 }
