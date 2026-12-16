@@ -36,15 +36,26 @@ class EdgeOverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("edge", "Edge handle", NotificationManager.IMPORTANCE_LOW))
-        val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+        if (intent?.action == "toggle") prefs().edit().putBoolean("hidden", !hidden()).apply()
+        fun send(code: Int, name: String) = PendingIntent.getService(this, code,
+            Intent(this, javaClass).setAction(name), PendingIntent.FLAG_IMMUTABLE)
+        fun button(label: String, code: Int, name: String) = Notification.Action.Builder(null, label, send(code, name)).build()
         val note = Notification.Builder(this, "edge").setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("OM Edge is on").setContentText("Tap to turn off").setContentIntent(stop).build()
+            .setContentTitle("Edge panel is on").setContentText("Tap to open").setContentIntent(send(1, "open"))
+            .addAction(button(if (hidden()) "Show handle" else "Hide handle", 2, "toggle"))
+            .addAction(button("Turn off", 3, "stop")).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, note)
         if (intent?.action == "stop" || !Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
         showHandle()
+        if (panel == null) handle?.visibility = handleVisibility()
+        if (intent?.action == "open") showPanel()
         return START_STICKY
     }
+
+    private fun prefs() = getSharedPreferences("edge", MODE_PRIVATE)
+    private fun hidden() = prefs().getBoolean("hidden", false)
+    private fun handleVisibility() = if (hidden()) View.GONE else View.VISIBLE
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -53,9 +64,9 @@ class EdgeOverlayService : Service() {
         val prefs = getSharedPreferences("edge", MODE_PRIVATE)
         val view = View(this)
         val r = dp(6).toFloat()
-        val glass = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99FFFFFF.toInt(), 0x33FFFFFF, 0x66FFFFFF)).apply {
+        val glass = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x66181818, 0x66181818)).apply {
             cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
-            setStroke(dp(1), 0x80FFFFFF.toInt())
+            setStroke(dp(1), 0x40FFFFFF)
         }
         view.background = InsetDrawable(glass, dp(9), 0, 0, 0)
         val lp = LayoutParams(dp(14), dp(96), LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -104,7 +115,7 @@ class EdgeOverlayService : Service() {
         // Real frosted blur where the phone allows it; the tint alone otherwise.
         if (Build.VERSION.SDK_INT >= 31) {
             lp.flags = LayoutParams.FLAG_BLUR_BEHIND
-            lp.blurBehindRadius = dp(18)
+            lp.blurBehindRadius = dp(40)
         }
         lp.softInputMode = LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         wm.addView(root, lp)
@@ -115,7 +126,7 @@ class EdgeOverlayService : Service() {
     private fun closePanel() {
         panel?.let { runCatching { wm.removeView(it) } }
         panel = null
-        handle?.visibility = View.VISIBLE
+        handle?.visibility = handleVisibility()
     }
 
     override fun onDestroy() {

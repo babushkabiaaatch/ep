@@ -39,8 +39,8 @@ private val tools = listOf("Calendar" to "📅", "Calculator" to "🧮", "Notes"
 private fun Modifier.glass(radius: Dp): Modifier {
     val shape = RoundedCornerShape(radius)
     return clip(shape)
-        .background(Brush.verticalGradient(listOf(Color(0xB3394050), Color(0xCC11141B), Color(0xBF1C2130))))
-        .border(1.dp, Brush.verticalGradient(listOf(Color(0x99FFFFFF), Color(0x14FFFFFF), Color(0x40FFFFFF))), shape)
+        .background(Color(0x99181818))
+        .border(0.5.dp, Color(0x26FFFFFF), shape)
 }
 
 private fun Modifier.tap(onTap: () -> Unit) = composed {
@@ -55,7 +55,7 @@ fun EdgePanel(onClose: () -> Unit) {
     val width = when (page) { "Home" -> 68.dp; "Calculator" -> 164.dp; "Calendar" -> 184.dp; else -> 224.dp }
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent)) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
-            Box(Modifier.fillMaxSize().background(Color(0x59000000)).tap(onClose).systemBarsPadding()) {
+            Box(Modifier.fillMaxSize().background(Color(0x33000000)).tap(onClose).systemBarsPadding()) {
                 if (page != "Home") Column(Modifier.align(Alignment.CenterStart).padding(start = 20.dp).widthIn(max = 110.dp)) {
                     if (page == "Calendar") {
                         Text(selectedDay.format(DateTimeFormatter.ofPattern("d MMM, EEE")), fontSize = 13.sp)
@@ -90,8 +90,7 @@ fun EdgePanel(onClose: () -> Unit) {
 
 @Composable
 fun Key(label: String, modifier: Modifier, hot: Boolean = false, onClick: () -> Unit) {
-    Box(modifier.clip(CircleShape).background(if (hot) Color(0xE63D6BFF) else Color(0x26FFFFFF))
-        .border(1.dp, Color(0x2EFFFFFF), CircleShape).clickable(onClick = onClick), Alignment.Center) {
+    Box(modifier.clip(CircleShape).background(if (hot) Color(0x66FFFFFF) else Color(0x1AFFFFFF)).clickable(onClick = onClick), Alignment.Center) {
         Text(label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center, maxLines = 2)
     }
 }
@@ -142,21 +141,28 @@ private fun PickerPage() {
 }
 
 private var expr = mutableStateOf("")
+private var scientific = mutableStateOf(false)
+private var degrees = mutableStateOf(true)
+private val openFunction = Regex("(asin|acos|atan|sin|cos|tan|ln|log|√)\\($")
 
 @Composable
 private fun CalculatorPage() {
     var e by expr
+    var sci by scientific
+    var deg by degrees
+    var inv by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().height(96.dp), Arrangement.Bottom, Alignment.End) {
         Text(e.ifEmpty { "0" }, fontSize = 24.sp, textAlign = TextAlign.End, maxLines = 2)
-        Text(evaluate(e)?.let { "= $it" } ?: " ", color = Color.Gray, fontSize = 13.sp)
+        Text(evaluate(e, deg)?.let { "= $it" } ?: " ", color = Color.Gray, fontSize = 13.sp, maxLines = 1)
     }
     fun press(k: String) {
         val last = e.takeLastWhile { it.isDigit() || it == '.' }
-        val closable = e.lastOrNull()?.let { it.isDigit() || it == ')' || it == '%' } == true
+        val closable = e.lastOrNull()?.let { it.isDigit() || it in ")%!πe" } == true
+        fun value(s: String) { e += if (closable) "×$s" else s }
         when (k) {
             "C" -> e = ""
-            "⌫" -> e = e.dropLast(1)
-            "=" -> evaluate(e)?.let { e = it }
+            "⌫" -> e = openFunction.find(e)?.let { e.removeRange(it.range).toString() } ?: e.dropLast(1)
+            "=" -> evaluate(e, deg)?.let { e = it }
             "." -> if ('.' !in last) e += if (last.isEmpty()) "0." else "."
             "±" -> e = when {
                 e.endsWith(")") && e.substringAfterLast("(−", "x").dropLast(1).toBigDecimalOrNull() != null ->
@@ -165,14 +171,33 @@ private fun CalculatorPage() {
                 else -> e
             }
             "( )" -> e += if (closable && e.count { it == '(' } > e.count { it == ')' }) ")" else if (closable) "×(" else "("
-            "%" -> if (e.lastOrNull()?.let { it.isDigit() || it == ')' } == true) e += k
+            "%", "x!" -> if (closable) e += if (k == "%") "%" else "!"
+            "x²" -> if (closable) e += "^2"
+            "xʸ" -> if (closable) e += "^"
+            "1/x" -> if (closable) e += "^(−1)"
+            "10ˣ" -> value("10^")
+            "π", "e" -> value(k)
+            "sin", "cos", "tan", "asin", "acos", "atan", "ln", "log", "√" -> value("$k(")
             "+", "−", "×", "÷" -> if (e.isNotEmpty() && !e.endsWith("(")) e = e.trimEnd('+', '−', '×', '÷', '.') + k
-            else -> e += if (e.endsWith(")") || e.endsWith("%")) "×$k" else k
+            else -> e += if (e.lastOrNull()?.let { it in ")%!πe" } == true) "×$k" else k
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Key("C", Modifier.weight(1f).height(36.dp)) { press("C") }
         Key("⌫", Modifier.weight(1f).height(36.dp)) { press("⌫") }
+        Key("fx", Modifier.weight(1f).height(36.dp), sci) { sci = !sci }
+    }
+    if (sci) {
+        val trig = if (inv) "asin,acos,atan" else "sin,cos,tan"
+        listOf("inv,${if (deg) "DEG" else "RAD"},x!", trig, "ln,log,√", "x²,xʸ,1/x", "π,e,10ˣ").forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.split(",").forEach { k ->
+                    Key(k, Modifier.weight(1f).height(32.dp), k == "inv" && inv) {
+                        when (k) { "inv" -> inv = !inv; "DEG", "RAD" -> deg = !deg; else -> press(k) }
+                    }
+                }
+            }
+        }
     }
     listOf("7,8,9", "4,5,6", "1,2,3", "±,0,.", "+,−,×", "( ),%,÷").forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -182,15 +207,44 @@ private fun CalculatorPage() {
     Key("=", Modifier.fillMaxWidth().height(40.dp), true) { press("=") }
 }
 
-/** Precedence, brackets, exact decimals. 100+10% = 110. Open brackets close themselves. */
-fun evaluate(input: String): String? = runCatching {
-    val t = Regex("\\d+\\.?\\d*|\\S").findAll(input).map { it.value }.toList()
+/** Precedence, powers, functions, brackets. 100+10% = 110. Open brackets close themselves. */
+fun evaluate(input: String, deg: Boolean = true): String? = runCatching {
+    val t = Regex("\\d+\\.?\\d*(E[+-]?\\d+)?|asin|acos|atan|sin|cos|tan|ln|log|\\S").findAll(input).map { it.value }.toList()
+    val mc = MathContext.DECIMAL64
     var i = 0
     fun next() = t.getOrNull(i)
+    fun num(d: Double) = if (kotlin.math.abs(d) < 1e-12) BigDecimal.ZERO else BigDecimal(d).round(MathContext(12))
     fun sum(): BigDecimal {
+        fun atom(): BigDecimal {
+            val s = t[i++]
+            fun angle(): Double { val x = atom().toDouble(); return if (deg) Math.toRadians(x) else x }
+            fun back(r: Double) = num(if (deg) Math.toDegrees(r) else r)
+            return when (s) {
+                "(" -> sum().also { if (next() == ")") i++ }
+                "π" -> num(Math.PI)
+                "e" -> num(Math.E)
+                "√" -> num(kotlin.math.sqrt(atom().toDouble()))
+                "ln" -> num(kotlin.math.ln(atom().toDouble()))
+                "log" -> num(kotlin.math.log10(atom().toDouble()))
+                "sin" -> num(kotlin.math.sin(angle()))
+                "cos" -> num(kotlin.math.cos(angle()))
+                "tan" -> { val a = angle(); require(kotlin.math.abs(kotlin.math.cos(a)) > 1e-12); num(kotlin.math.tan(a)) }
+                "asin" -> back(kotlin.math.asin(atom().toDouble()))
+                "acos" -> back(kotlin.math.acos(atom().toDouble()))
+                "atan" -> back(kotlin.math.atan(atom().toDouble()))
+                else -> BigDecimal(s)
+            }
+        }
         fun factor(): Pair<BigDecimal, Boolean> {
             if (next() == "−" || next() == "-") { i++; val f = factor(); return f.first.negate() to f.second }
-            var v = if (next() == "(") { i++; sum().also { if (next() == ")") i++ } } else BigDecimal(t[i++])
+            var v = atom()
+            while (next() == "!") {
+                i++
+                val n = v.intValueExact()
+                require(n in 0..170)
+                v = (2..n).fold(BigDecimal.ONE) { a, b -> a.multiply(BigDecimal(b), mc) }
+            }
+            if (next() == "^") { i++; v = num(Math.pow(v.toDouble(), factor().first.toDouble())) }
             val pct = next() == "%"
             if (pct) { i++; v = v.movePointLeft(2) }
             return v to pct
@@ -200,7 +254,7 @@ fun evaluate(input: String): String? = runCatching {
             while (next() == "×" || next() == "÷") {
                 val op = t[i++]
                 val n = factor().first
-                v = if (op == "×") v.multiply(n, MathContext.DECIMAL64) else v.divide(n, MathContext.DECIMAL64)
+                v = if (op == "×") v.multiply(n, mc) else v.divide(n, mc)
                 pct = false
             }
             return v to pct
@@ -209,14 +263,15 @@ fun evaluate(input: String): String? = runCatching {
         while (next() == "+" || next() == "−") {
             val op = t[i++]
             var (v, pct) = term()
-            if (pct) v = total.multiply(v, MathContext.DECIMAL64)
-            total = if (op == "+") total.add(v, MathContext.DECIMAL64) else total.subtract(v, MathContext.DECIMAL64)
+            if (pct) v = total.multiply(v, mc)
+            total = if (op == "+") total.add(v, mc) else total.subtract(v, mc)
         }
         return total
     }
-    val result = sum()
+    val r = sum().stripTrailingZeros()
     require(i == t.size)
-    result.stripTrailingZeros().toPlainString().replace("-", "−")
+    val s = if (r.abs() >= BigDecimal("1E15")) r.toString() else r.toPlainString()
+    if (s.startsWith("-")) "−" + s.drop(1) else s
 }.getOrNull()
 
 private fun prefs(c: Context) = c.getSharedPreferences("edge", Context.MODE_PRIVATE)
