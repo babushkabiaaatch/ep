@@ -1,0 +1,118 @@
+package com.omchik.omedge
+
+import android.app.*
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.view.*
+import android.view.WindowManager.LayoutParams
+import android.widget.FrameLayout
+import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.*
+import androidx.savedstate.*
+
+/** Compose needs these owners; a Service has none, so it crashes without them. */
+private class OverlayOwner : SavedStateRegistryOwner {
+    private val registry = LifecycleRegistry(this)
+    private val saved = SavedStateRegistryController.create(this)
+    override val lifecycle: Lifecycle get() = registry
+    override val savedStateRegistry get() = saved.savedStateRegistry
+    init { saved.performRestore(null); registry.currentState = Lifecycle.State.RESUMED }
+}
+
+class EdgeOverlayService : Service() {
+    private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
+    private var handle: View? = null
+    private var panel: View? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("edge", "Edge handle", NotificationManager.IMPORTANCE_LOW))
+        val stop = PendingIntent.getService(this, 1, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
+        val note = Notification.Builder(this, "edge").setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("OM Edge is on").setContentText("Tap to turn off").setContentIntent(stop).build()
+        if (Build.VERSION.SDK_INT >= 34) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(1, note)
+        if (intent?.action == "stop" || !Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
+        showHandle()
+        return START_STICKY
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun showHandle() {
+        if (handle != null) return
+        val prefs = getSharedPreferences("edge", MODE_PRIVATE)
+        val view = View(this)
+        view.background = GradientDrawable().apply { setColor(0xAAB7C5FF.toInt()); cornerRadius = dp(8).toFloat() }
+        val lp = LayoutParams(dp(14), dp(110), LayoutParams.TYPE_APPLICATION_OVERLAY,
+            LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        lp.y = prefs.getInt("y", 0)
+        var downX = 0f; var downY = 0f; var startY = 0; var moved = false
+        view.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startY = lp.y; moved = false }
+                MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(e.rawY - downY) > dp(10)) {
+                    moved = true; lp.y = startY + (e.rawY - downY).toInt(); wm.updateViewLayout(view, lp)
+                }
+                MotionEvent.ACTION_UP -> if (moved) prefs.edit().putInt("y", lp.y).apply()
+                    else if (e.rawX - downX < dp(10)) showPanel()
+            }
+            true
+        }
+        // Stops the system back gesture from stealing swipes on the handle.
+        if (Build.VERSION.SDK_INT >= 29) view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
+        }
+        wm.addView(view, lp)
+        handle = view
+    }
+
+    private fun showPanel() {
+        if (panel != null) return
+        val root = object : FrameLayout(this) {
+            override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+                if (e.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
+                if (e.action == KeyEvent.ACTION_UP) closePanel()
+                return true
+            }
+            override fun onTouchEvent(e: MotionEvent): Boolean {
+                if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) closePanel()
+                return super.onTouchEvent(e)
+            }
+        }
+        val owner = OverlayOwner()
+        root.setViewTreeLifecycleOwner(owner)
+        root.setViewTreeSavedStateRegistryOwner(owner)
+        root.addView(ComposeView(this).apply { setContent { EdgePanel(onClose = ::closePanel) } })
+        val width = minOf(dp(320), resources.displayMetrics.widthPixels - dp(32))
+        val lp = LayoutParams(width, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_APPLICATION_OVERLAY,
+            LayoutParams.FLAG_NOT_TOUCH_MODAL or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.END
+        lp.softInputMode = LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        wm.addView(root, lp)
+        panel = root
+        handle?.visibility = View.GONE
+    }
+
+    private fun closePanel() {
+        panel?.let { runCatching { wm.removeView(it) } }
+        panel = null
+        handle?.visibility = View.VISIBLE
+    }
+
+    override fun onDestroy() {
+        closePanel()
+        handle?.let { runCatching { wm.removeView(it) } }
+        handle = null
+        super.onDestroy()
+    }
+}
