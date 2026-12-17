@@ -31,6 +31,39 @@ class EdgeOverlayService : Service() {
     private var handle: View? = null
     private var panel: View? = null
     private var probe: View? = null
+    private var snooker: View? = null
+    private var snookerLp: LayoutParams? = null
+
+    private fun setHandles(v: Int) { handle?.visibility = v; snooker?.visibility = v }
+    private fun snookerY(y: Int) = y + dp(prefs().getInt("hh", 110) / 2 + 40)
+
+    /** Green handle under the main one: opens Snooker Centre directly. */
+    private fun showSnookerHandle() {
+        if (snooker != null) return
+        val view = View(this)
+        val r = dp(6).toFloat()
+        val green = GradientDrawable().apply {
+            setColor(0xCC22A45D.toInt())
+            cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+        }
+        view.background = InsetDrawable(green, dp(14), 0, 0, 0)
+        val lp = LayoutParams(dp(prefs().getInt("hw", 6) + 14), dp(56), LayoutParams.TYPE_APPLICATION_OVERLAY,
+            LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        lp.y = snookerY(prefs().getInt("y", 0))
+        var downX = 0f
+        view.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) downX = e.rawX
+            if (e.actionMasked == MotionEvent.ACTION_UP && e.rawX - downX < dp(10)) showPanel(true)
+            true
+        }
+        if (Build.VERSION.SDK_INT >= 29) view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
+        }
+        wm.addView(view, lp)
+        snooker = view
+        snookerLp = lp
+    }
     private var fullscreen = false
 
     /** Invisible 1px strip: it is told when the app underneath hides the status bar. */
@@ -45,7 +78,7 @@ class EdgeOverlayService : Service() {
         lp.fitInsetsTypes = 0
         view.setOnApplyWindowInsetsListener { _, insets ->
             fullscreen = !insets.isVisible(WindowInsets.Type.statusBars())
-            if (panel == null) handle?.visibility = handleVisibility()
+            if (panel == null) setHandles(handleVisibility())
             insets
         }
         wm.addView(view, lp)
@@ -69,12 +102,15 @@ class EdgeOverlayService : Service() {
         else startForeground(1, note)
         if (intent?.action == "stop" || !Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
         if (intent?.action == "refresh") {
+            snooker?.let { runCatching { wm.removeView(it) } }
+            snooker = null
             handle?.let { runCatching { wm.removeView(it) } }
             handle = null
         }
         showHandle()
+        showSnookerHandle()
         watchFullscreen()
-        if (panel == null) handle?.visibility = handleVisibility()
+        if (panel == null) setHandles(handleVisibility())
         if (intent?.action == "open") showPanel()
         return START_STICKY
     }
@@ -110,6 +146,7 @@ class EdgeOverlayService : Service() {
                     if (!moved && dx < -dp(12) && -dx > kotlin.math.abs(dy)) showPanel()
                     else if (panel == null && (moved || kotlin.math.abs(dy) > dp(10))) {
                         moved = true; lp.y = startY + dy.toInt(); wm.updateViewLayout(view, lp)
+                        snookerLp?.let { s -> s.y = snookerY(lp.y); snooker?.let { wm.updateViewLayout(it, s) } }
                     }
                 }
                 MotionEvent.ACTION_UP -> if (moved) prefs.edit().putInt("y", lp.y).apply()
@@ -125,7 +162,7 @@ class EdgeOverlayService : Service() {
         handle = view
     }
 
-    private fun showPanel() {
+    private fun showPanel(snookerCentre: Boolean = false) {
         if (panel != null) return
         val root = object : FrameLayout(this) {
             override fun dispatchKeyEvent(e: KeyEvent): Boolean {
@@ -141,7 +178,7 @@ class EdgeOverlayService : Service() {
         val owner = OverlayOwner()
         root.setViewTreeLifecycleOwner(owner)
         root.setViewTreeSavedStateRegistryOwner(owner)
-        root.addView(ComposeView(this).apply { setContent { EdgePanel(onClose = ::closePanel) } })
+        root.addView(ComposeView(this).apply { setContent { if (snookerCentre) SnookerPanel(::closePanel) else EdgePanel(onClose = ::closePanel) } })
         val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_APPLICATION_OVERLAY,
             0, PixelFormat.TRANSLUCENT)
         // Real frosted blur where the phone allows it; the tint alone otherwise.
@@ -152,19 +189,21 @@ class EdgeOverlayService : Service() {
         lp.softInputMode = LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         wm.addView(root, lp)
         panel = root
-        handle?.visibility = View.GONE
+        setHandles(View.GONE)
     }
 
     private fun closePanel() {
         panel?.let { runCatching { wm.removeView(it) } }
         panel = null
-        handle?.visibility = handleVisibility()
+        setHandles(handleVisibility())
     }
 
     override fun onDestroy() {
         closePanel()
         handle?.let { runCatching { wm.removeView(it) } }
         handle = null
+        snooker?.let { runCatching { wm.removeView(it) } }
+        snooker = null
         probe?.let { runCatching { wm.removeView(it) } }
         probe = null
         super.onDestroy()
